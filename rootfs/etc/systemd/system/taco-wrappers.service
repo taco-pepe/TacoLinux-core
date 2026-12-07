@@ -1,0 +1,11 @@
+[Unit]
+Description=Install setuid helpers
+After=local-fs.target systemd-tmpfiles-setup.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/taco-wrappers.sh
+
+[Install]
+WantedBy=multi-user.target

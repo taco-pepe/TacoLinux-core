@@ -1,0 +1,11 @@
+# TacoLinux common login stack.
+#
+# PAM modules are not installed in the base rootfs; they come from the Nix
+# "desktop" profile (linux-pam).  Paths are absolute so no /lib/security
+# symlink farm is needed.
+auth       required   /usr/lib/security/pam_unix.so
+account    required   /usr/lib/security/pam_unix.so
+password   required   /usr/lib/security/pam_unix.so
+session    required   /usr/lib/security/pam_env.so
+session    required   /usr/lib/security/pam_unix.so
+session    optional   /usr/lib/security/pam_systemd.so

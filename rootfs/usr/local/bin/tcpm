@@ -1,0 +1,109 @@
+#!/bin/sh
+set -eu
+
+# tcpm - tiny source-based package manager for TacoLinux
+# Package source: a git repo (or tar.gz URL) containing <name>/build.
+# The build script runs with DESTDIR and PREFIX set and must install into DESTDIR.
+
+PREFIX="${PREFIX:-/usr/local}"
+DB="${TCPM_DB:-/var/lib/tcpm/db}"
+CACHE="${TCPM_CACHE:-/var/cache/tcpm}"
+SRC="$CACHE/src"
+BIN="$CACHE/bin"
+
+usage() {
+    cat <<'EOF'
+tcpm - TacoLinux source package manager
+
+Usage:
+  tcpm install <git-url|tarball-url|local-dir> <name>
+  tcpm remove  <name>
+  tcpm list
+  tcpm installed <name>
+
+Package layout: <name>/build (executable). The build script runs in that
+directory with DESTDIR and PREFIX set, e.g.:
+  #!/bin/sh
+  make
+  make DESTDIR="$DESTDIR" PREFIX="$PREFIX" install
+EOF
+}
+
+ensure_dirs() { mkdir -p "$DB" "$SRC" "$BIN"; }
+
+fetch_src() {
+    src="$1" name="$2" work="$3"
+    rm -rf "$work"; mkdir -p "$work"
+    if [ -d "$src" ]; then
+        cp -a "$src/." "$work/"
+        return
+    fi
+    case "$src" in
+        *.tar.gz|*.tgz|*.tar.xz|*.tar.zst|*.tar.bz2)
+            echo "==> downloading $src"
+            if command -v wget >/dev/null 2>&1; then wget -O "$work/src.tar" "$src"
+            elif command -v curl >/dev/null 2>&1; then curl -L "$src" -o "$work/src.tar"
+            else echo "tcpm: need wget or curl to fetch tarball" >&2; exit 1; fi
+            tar -xf "$work/src.tar" -C "$work"
+            rm -f "$work/src.tar"
+            ;;
+        *)
+            if command -v git >/dev/null 2>&1; then
+                git clone --depth 1 "$src" "$work/src"
+                # move repo contents up if build is inside
+                if [ -d "$work/src" ]; then
+                    mv "$work/src/"* "$work/src/".[!.]* "$work/" 2>/dev/null || true
+                    rmdir "$work/src" 2>/dev/null || true
+                fi
+            else
+                echo "tcpm: git not found (install git, or pass a tarball URL / local dir)" >&2
+                exit 1
+            fi
+            ;;
+    esac
+}
+
+pkg_install() {
+    repo="${1:?source required}"
+    name="${2:?package name required}"
+    ensure_dirs
+    work="$SRC/$name-src"
+    echo "==> fetching $name"
+    fetch_src "$repo" "$name" "$work"
+    bdir="$work/$name"
+    [ -x "$bdir/build" ] || bdir="$work"  # allow build at repo root
+    if [ ! -x "$bdir/build" ]; then
+        echo "tcpm: $name/build not found or not executable" >&2
+        exit 1
+    fi
+    dest="$BIN/$name"
+    rm -rf "$dest"; mkdir -p "$dest"
+    echo "==> building $name"
+    (cd "$bdir" && DESTDIR="$dest" PREFIX="$PREFIX" sh ./build)
+    echo "==> installing $name to /"
+    (cd "$dest" && find . -type f -o -type l) > "$DB/$name.files"
+    (cd "$dest" && tar -cf - .) | (cd / && tar -xpf -)
+    echo "==> installed $name ($(wc -l < "$DB/$name.files") files)"
+}
+
+pkg_remove() {
+    name="${1:?package name required}"
+    [ -f "$DB/$name.files" ] || { echo "tcpm: $name is not installed" >&2; exit 1; }
+    echo "==> removing $name"
+    while IFS= read -r f; do rm -f "/$f" 2>/dev/null || true; done < "$DB/$name.files"
+    while IFS= read -r f; do
+        d="/$(dirname "$f")"
+        while [ "$d" != "/" ] && [ -d "$d" ]; do rmdir "$d" 2>/dev/null || break; d="$(dirname "$d")"; done
+    done < "$DB/$name.files"
+    rm -f "$DB/$name.files"
+    echo "==> removed $name"
+}
+
+case "${1:-}" in
+    install) shift; pkg_install "$@" ;;
+    remove|uninstall) shift; pkg_remove "$@" ;;
+    list) ensure_dirs; ls -1 "$DB" 2>/dev/null | sed 's/\.files$//' | sed '/^$/d' ;;
+    installed) [ -f "$DB/${2:?name required}.files" ] && echo "yes" || { echo "no"; exit 1; } ;;
+    -h|--help|help|"") usage ;;
+    *) echo "tcpm: unknown command: $1" >&2; usage; exit 1 ;;
+esac

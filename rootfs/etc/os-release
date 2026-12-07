@@ -1,0 +1,7 @@
+NAME="TacoLinux core"
+ID=tacolinux
+PRETTY_NAME="TacoLinux"
+VERSION="26.2"
+VERSION_ID="26.2"
+CODE_NAME="Devine intervention" # code names added for a fun suprise :D
+HOME_URL="https://taco-pepe.codeberg.page/"
